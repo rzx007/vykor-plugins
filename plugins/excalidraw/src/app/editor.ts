@@ -1,4 +1,4 @@
-import type { Commit, Diagram, Scene } from "#excalidraw/contract.ts";
+import { needsReceipt, wasNotAccepted, type Commit, type Diagram, type SavedOperation, type Scene } from "#excalidraw/contract.ts";
 import { validateScene } from "#excalidraw/domain/scene.ts";
 
 export interface EditorState {
@@ -6,6 +6,7 @@ export interface EditorState {
   dirty: boolean;
   saving: boolean;
   waiting: boolean;
+  unknown: boolean;
   error: string | null;
 }
 export function createEditorController(ports: {
@@ -22,16 +23,18 @@ export function createEditorController(ports: {
   let error: string | null = null;
   let generation = 0;
   let retryable = false;
+  let unknown: Commit | null = null;
   let refreshing: Promise<void> | null = null;
   let refreshQueued = false;
-  const drafts = new Map<string, { document: Diagram; draft: Scene | null; draftTitle: string | null; error: string | null; retryable: boolean }>();
-  const stash = () => { if (document) drafts.set(document.id, { document, draft, draftTitle, error, retryable }); };
+  const drafts = new Map<string, { document: Diagram; draft: Scene | null; draftTitle: string | null; error: string | null; retryable: boolean; unknown: Commit | null }>();
+  const stash = () => { if (document) drafts.set(document.id, { document, draft, draftTitle, error, retryable, unknown }); };
 
   const state = (): EditorState => ({
     document,
     dirty: draft !== null || draftTitle !== null,
     saving: saving !== null,
     waiting: retryable,
+    unknown: !!unknown,
     error,
   });
   const emit = () => ports.onState(state());
@@ -41,31 +44,33 @@ export function createEditorController(ports: {
     // not a user edit; keep this display baseline separate from the server's saved document.
     displayed = validateScene(ports.onScene(scene, mode) ?? scene);
   };
+  function accept(written: Diagram, operation: Commit) {
+    document = written;
+    if (draft && fingerprint(draft) === fingerprint(operation.scene)) draft = null;
+    if (draftTitle === operation.title) draftTitle = null;
+  }
   async function flush(): Promise<void> {
     if (saving) return saving;
     if (error) throw new Error(error);
     if (retryable) throw new Error("等待会话空闲或面板恢复后保存，草稿已保留。");
     if ((!draft && draftTitle === null) || !document) return;
+    let attempted: Commit | undefined;
     const run = async () => {
       while ((draft || draftTitle !== null) && document) {
-        const scene = draft ?? document.scene;
-        const title = draftTitle;
-        const written = await ports.commit({
+        attempted = {
           id: document.id,
           expectedRevision: document.revision,
           operationId: crypto.randomUUID(),
-          scene,
-          ...(title !== null ? { title } : {}),
-        });
-        document = written;
-        if (draft && fingerprint(draft) === fingerprint(scene)) draft = null;
-        if (draftTitle === title) draftTitle = null;
+          scene: draft ?? document.scene,
+          ...(draftTitle !== null ? { title: draftTitle } : {}),
+        };
+        accept(await ports.commit(attempted), attempted);
       }
     };
     saving = run()
       .catch((e) => {
-        const admission = (e as { data?: { code?: string; notAccepted?: boolean } }).data;
-        retryable = admission?.notAccepted === true && ["plugin_app_busy", "plugin_app_hidden"].includes(admission.code ?? "");
+        retryable = wasNotAccepted(e);
+        if (attempted && needsReceipt(e)) unknown = attempted;
         error = retryable ? null : e instanceof Error ? e.message : String(e);
         throw e;
       })
@@ -90,7 +95,7 @@ export function createEditorController(ports: {
         // Switching away and back is a new view even when its document id matches.
         if (generation !== observedGeneration || document?.id !== target || loaded.revision <= document.revision) continue;
         if (draft || draftTitle !== null || saving) {
-          if (!saving) {
+          if (!saving && !unknown) {
             error = "远端画板已有更新，草稿已保留。请保存副本或明确重载。";
             retryable = false;
             emit();
@@ -120,6 +125,7 @@ export function createEditorController(ports: {
       draftTitle = null;
       error = null;
       retryable = false;
+      unknown = null;
       showScene({ elements: [], appState: {}, files: {} }, "reset");
       emit();
     },
@@ -132,7 +138,7 @@ export function createEditorController(ports: {
       stash();
       const retained = !discard ? drafts.get(id) : undefined;
       if (retained && (retained.draft || retained.draftTitle !== null || retained.error)) {
-        ({ document, draft, draftTitle, error, retryable } = retained);
+        ({ document, draft, draftTitle, error, retryable, unknown } = retained);
         showScene(draft ?? document.scene, "reset"); emit(); return;
       }
       const loaded = await ports.read(id);
@@ -155,6 +161,7 @@ export function createEditorController(ports: {
       document = loaded;
       drafts.delete(id);
       retryable = false;
+      unknown = null;
       draft = null;
       draftTitle = null;
       error = null;
@@ -185,6 +192,17 @@ export function createEditorController(ports: {
       if (!retryable) return;
       retryable = false; error = null; emit();
       void flush().catch(() => {});
+    },
+    async checkSave(readReceipt: (id: string, operationId: string) => Promise<SavedOperation | null>) {
+      const operation = unknown;
+      if (!operation) return false;
+      const receipt = await readReceipt(operation.id, operation.operationId);
+      if (unknown !== operation || document?.id !== operation.id || receipt?.saved !== true
+        || receipt.operationId !== operation.operationId || receipt.id !== operation.id || receipt.revision !== operation.expectedRevision + 1)
+        return false;
+      accept({ ...document, revision: receipt.revision, title: operation.title ?? document.title, scene: operation.scene }, operation);
+      unknown = null; error = null; emit();
+      return true;
     },
     refresh,
     flush,

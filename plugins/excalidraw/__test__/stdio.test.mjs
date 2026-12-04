@@ -31,6 +31,7 @@ test("built stdio service: assets, document ACK, idempotency, subscription, loca
     assert.equal(bytes, manifest.scriptBytes);
     assert.ok(bytes > 20 * 1024 * 1024);
     const call = async (name, args) => client.callTool({ name, arguments: args });
+    const receipt = async path => JSON.parse((await client.readResource({ uri: `excalidraw://receipt/${path}` })).contents[0].text);
     const created = (await call("create_diagram", { title: "测试画板", elements: [{ id: "box", type: "rectangle", x: 10, y: 20, width: 80, height: 50 }], id: "one" })).structuredContent.document;
     assert.equal(created.revision, 1);
     const documents = JSON.parse((await client.readResource({ uri: "excalidraw://documents" })).contents[0].text).documents;
@@ -40,6 +41,9 @@ test("built stdio service: assets, document ACK, idempotency, subscription, loca
     }
     await client.subscribeResource({ uri: created.uri });
     const original = JSON.parse((await client.readResource({ uri: created.uri })).contents[0].text);
+    const copied = (await call("save_copy", { id: "original-copy-request", title: "副本", scene: original.scene })).structuredContent.document;
+    assert.equal(copied.id, "original-copy-request");
+    assert.equal(JSON.parse((await client.readResource({ uri: "excalidraw://document/original-copy-request" })).contents[0].text).id, copied.id);
     const commit = { id: "one", expectedRevision: 1, operationId: "save-1", scene: original.scene };
     const saved = (await call("commit_scene", commit)).structuredContent;
     assert.equal(saved.saved, true); assert.equal(saved.operationId, commit.operationId); assert.equal(saved.document.revision, 2);
@@ -50,14 +54,27 @@ test("built stdio service: assets, document ACK, idempotency, subscription, loca
     assert.equal(read.document.revision, 2); assert.equal(read.elements[0].id, "box");
     const applied = (await call("apply_operations", { id: "one", expectedRevision: 2, operationId: "agent-1", operations: [{ type: "update", id: "box", changes: { backgroundColor: "red" } }] })).structuredContent;
     assert.equal(applied.document.revision, 3);
+    assert.deepEqual(await receipt("save/one/save-1"), { id: "one", revision: 2, operationId: "save-1", saved: true });
+    assert.equal(await receipt("save/one/stale"), null);
     const args = { id: "one", expectedRevision: 3, path: "drawing.excalidraw" };
-    const exported = await call("export_diagram", args); assert.ok(!exported.isError);
+    const exported = await call("export_diagram", { ...args, operationId: "export-1" }); assert.ok(!exported.isError);
+    assert.deepEqual(await receipt("export/one/export-1"), { id: "one", revision: 3, operationId: "export-1", saved: true, path: exported.structuredContent.path });
+    assert.equal(await receipt("export/one/save-1"), null);
     assert.equal(JSON.parse(await readFile(join(temporary, "drawing.excalidraw"), "utf8")).elements[0].backgroundColor, "red");
     assert.equal((await call("export_diagram", args)).structuredContent.error.code, "file_exists");
     assert.equal((await call("export_diagram", { ...args, path: "../outside.excalidraw" })).structuredContent.error.code, "path_outside_workspace");
+    assert.equal((await call("export_diagram", { ...args, path: "missing/drawing.excalidraw" })).structuredContent.error.code, "export_path_unavailable");
+    const paths = ["race-a.excalidraw", "race-b.excalidraw"];
+    const raced = await Promise.all(paths.map(path => call("export_diagram", { ...args, path, operationId: "same-export" })));
+    const winner = raced.findIndex(result => !result.isError);
+    assert.ok(winner >= 0);
+    assert.equal(raced[1 - winner].structuredContent.error.code, "operation_outcome_unknown");
+    assert.equal((await receipt("export/one/same-export")).path, raced[winner].structuredContent.path);
+    await assert.rejects(readFile(join(temporary, paths[1 - winner])), { code: "ENOENT" });
     for (const format of ["png", "svg"]) {
       const data = format === "png" ? "iVBORw0KGgo=" : '<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></svg>';
-      const result = await call("save_image", { id: "one", expectedRevision: 3, path: `drawing.${format}`, data, format }); assert.ok(!result.isError);
+      const result = await call("save_image", { id: "one", expectedRevision: 3, operationId: format, path: `drawing.${format}`, data, format }); assert.ok(!result.isError);
+      assert.equal((await receipt(`export/one/${format}`)).path, result.structuredContent.path);
     }
     assert.ok(events.includes(created.uri)); assert.ok(events.includes("list"));
   } finally { await client.close(); await rm(temporary, { recursive: true, force: true }); }

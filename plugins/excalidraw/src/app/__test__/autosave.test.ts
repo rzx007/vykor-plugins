@@ -1,6 +1,6 @@
 import { it, expect, vi } from "vitest";
 import { createEditorController } from "../editor.ts";
-import type { Diagram } from "../../contract.ts";
+import type { Commit, Diagram } from "../../contract.ts";
 import { makeScene } from "../../domain/scene.ts";
 const doc = (id = "one", revision = 1): Diagram => ({ id, revision, title: id, updatedAt: 1, scene: { elements: [], appState: { viewBackgroundColor: `#00000${revision}` }, files: {} } });
 it("coalesces edits behind one in-flight commit and only marks saved after ACK", async () => {
@@ -28,6 +28,27 @@ it("never silently retries an unknown save result after edits or visibility resu
   expect(commit).toHaveBeenCalledTimes(1); expect(editor.state().dirty).toBe(true);
 });
 
+it("checks the original save ID and keeps edits made while the result was unknown", async () => {
+  const commit = vi.fn(async (_input: Commit) => { throw new Error("Disconnected"); });
+  const editor = createEditorController({ read: async id => doc(id), commit, onScene: vi.fn(), onState: vi.fn() });
+  await editor.open("one");
+  editor.edit(doc("one", 2).scene);
+  await editor.flush().catch(() => {});
+  editor.edit(doc("one", 3).scene);
+  const { operationId } = commit.mock.calls[0][0];
+  const readReceipt = vi.fn(async (_id: string, _operationId: string) => ({ id: "one", operationId, saved: true as const, revision: 2 }));
+  readReceipt.mockResolvedValueOnce({ id: "one", operationId: "different", saved: true, revision: 2 });
+  expect(await editor.checkSave(readReceipt)).toBe(false);
+  expect(editor.state().unknown).toBe(true);
+  expect(await editor.checkSave(readReceipt)).toBe(true);
+  expect(readReceipt.mock.calls).toEqual([["one", operationId], ["one", operationId]]);
+  expect(commit).toHaveBeenCalledTimes(1);
+  expect(editor.state().document?.revision).toBe(2);
+  expect(editor.scene()).toEqual(doc("one", 3).scene);
+  expect(editor.state().dirty).toBe(true);
+  expect(editor.state().unknown).toBe(false);
+});
+
 it("retries only a proven unaccepted busy request when the host is available again", async () => {
   let busy = true;
   const commit = vi.fn(async input => { if (busy) throw Object.assign(new Error("busy"), { data: { code: "plugin_app_busy", notAccepted: true } }); return { ...doc(input.id, input.expectedRevision + 1), scene: input.scene }; });
@@ -41,7 +62,7 @@ it("keeps a dirty scene on resource updates and stops autosave on revision confl
   const editor = createEditorController({ read: async () => loaded, commit: async () => { throw new Error("unknown_result"); }, onScene: vi.fn(), onState: vi.fn() });
   await editor.open("one"); editor.edit(doc("one", 2).scene); await editor.flush().catch(() => {});
   loaded = doc("one", 3); await editor.refresh();
-  expect(editor.scene()).toEqual(doc("one", 2).scene); expect(editor.state().dirty).toBe(true); expect(editor.state().error).toContain("草稿已保留");
+  expect(editor.scene()).toEqual(doc("one", 2).scene); expect(editor.state().dirty).toBe(true); expect(editor.state().unknown).toBe(true);
 });
 
 it("keeps edits made to a conflicted document while the next tab is still loading", async () => {

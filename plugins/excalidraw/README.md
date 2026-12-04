@@ -2,7 +2,7 @@
 
 权威源码位于 `rzx007/vykor-plugins` 的 `plugins/excalidraw`；源码、测试和市场打包在同一仓库维护。
 
-正式插件 `dev.vykor.excalidraw`，版本 `1.0.4`。在会话右侧绘图，连续编辑自动保存。可创建、导入、打开、重命名和切换画板，引用选中元素到聊天，并导出 `.excalidraw`、PNG、SVG。
+正式插件 `dev.vykor.excalidraw`，版本 `1.0.5`，需要 Vykor 1.2.35 及以上版本。在会话右侧绘图，连续编辑自动保存。可创建、导入、打开、重命名和切换画板，引用选中元素到聊天，并导出 `.excalidraw`、PNG、SVG。
 
 ## 构建与安装
 
@@ -16,7 +16,7 @@ npm run test:stdio
 npm run typecheck
 ```
 
-正式使用请在桌面“插件 → 浏览市场”安装 Excalidraw，不随应用附带。开发时可用 `vk plugin link ./plugins/excalidraw`，正式安装可用桌面插件页导入包含下述文件的 ZIP（或使用 `vk plugin install-local ./plugins/excalidraw` 并按实际权限批准）。构建后分发必须包含 `.vykor-plugin/plugin.json`、`mcp.json`、`ui/apps.json`、整个 `dist/`、`skills/excalidraw/SKILL.md`、`LICENSE` 和 `licenses/`；安装后不需要 npm、网络服务或 CDN。`dist/` 是可重新构建的产物，未放入源码版本控制。
+正式使用请在桌面“插件 → 浏览市场”安装 Excalidraw，不随应用附带。开发时可用 `vk plugin link ./plugins/excalidraw`，正式安装可用桌面插件页导入包含下述文件的 ZIP（或使用 `vk plugin install-local ./plugins/excalidraw` 并按实际权限批准）。构建后分发必须包含 `.vykor-plugin/plugin.json`、`mcp.json`、`ui/desktop.json`、整个 `dist/`、`skills/excalidraw/SKILL.md`、`LICENSE` 和 `licenses/`；安装后不需要 npm、网络服务或 CDN。`dist/` 是可重新构建的产物，未放入源码版本控制。
 
 主 HTML 小于 1 MiB，先通过官方 MCP Apps SDK 建立连接，再用标准 `resources/read` 加载七个左右的脚本块（每块最多 4 MiB UTF-8）。所有字体以内嵌数据加载，第三方和字体许可随插件分发。
 

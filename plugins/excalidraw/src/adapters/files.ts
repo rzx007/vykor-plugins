@@ -38,10 +38,15 @@ export async function writeWorkspaceFile(
   input: string,
   bytes: Uint8Array,
   overwrite = false,
+  reserve?: () => Promise<void>,
 ): Promise<string> {
   if (bytes.length > 12 * 1024 * 1024)
     throw new DiagramError("export_too_large", "Export exceeds 12 MiB");
-  const target = await pathInWorkspace(workspace, input, true);
+  const target = await pathInWorkspace(workspace, input, true).catch(error => {
+    if (error instanceof DiagramError) throw error;
+    throw new DiagramError("export_path_unavailable", error.message);
+  });
+  await reserve?.();
   const temp = join(dirname(target), `.excalidraw-${randomUUID()}.tmp`);
   try {
     await writeFile(temp, bytes, { flag: "wx" });

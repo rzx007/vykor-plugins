@@ -6,7 +6,9 @@
 
 每次绘图只更新最新草稿；同一时刻最多一个 commit_scene 在途。提交带文档 ID、expectedRevision 和唯一 operationId。只有返回 saved:true、相同 operationId、文档 ID 与下一版本才能显示已保存。服务器在同一事务中更新内容、标题、版本和请求记录；相同请求不重复写。
 
-宿主明确返回 error.data={code:plugin_app_busy或plugin_app_hidden,notAccepted:true} 时，草稿保留；资源读取恢复后才重新提交。其他异常、未知结果、权限拒绝和版本冲突均停止自动保存。不会把未知结果当成新操作重发。
+宿主明确返回 error.data={code:plugin_app_busy或plugin_app_hidden,notAccepted:true} 时，草稿保留。恢复后才继续保存。结果未知时按原操作 ID 读取 excalidraw://receipt/save/{id}/{operationId}，并保留之后的编辑。新建或保存副本使用发起时生成的文档 ID，按该 ID 读取结果。
+
+工作区导出继续由宿主确认。后台先登记操作 ID，成功发布文件后记录回执。同一 ID 只允许进行一次导出。结果未知时保留导出参数，通过 excalidraw://receipt/export/{id}/{operationId} 核实。文件已发布但回执仍缺失时，继续显示待核实。
 
 冲突草稿可切到其他画板，再回来继续处理。切换时已接纳的提交先结算；未保存内容放在常驻 frame 的页面内存。标签与草稿不跨页面销毁、应用退出或撤销插件保留。冲突后可保存副本；明确确认后才能放弃草稿并重载。
 

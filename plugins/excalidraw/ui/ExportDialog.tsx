@@ -6,34 +6,39 @@ export function ExportDialog({
   title,
   onExport,
   onClose,
+  pendingExport,
+  onCheck,
   t,
 }: {
   title: string;
   onExport(format: string, path: string, overwrite: boolean): Promise<string>;
   onClose(): void;
+  pendingExport?: { format: string; path: string; overwrite: boolean };
+  onCheck(): Promise<string>;
   t: Translate;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const pending = useRef(false);
-  const [format, setFormat] = useState("excalidraw");
+  const [format, setFormat] = useState(pendingExport?.format ?? "excalidraw");
   const [path, setPath] = useState(
-    () => `${title.replace(/[\\/:*?"<>|]/g, "_").trim() || "diagram"}.excalidraw`,
+    () => pendingExport?.path ?? `${title.replace(/[\\/:*?"<>|]/g, "_").trim() || "diagram"}.excalidraw`,
   );
-  const [overwrite, setOverwrite] = useState(false);
+  const [overwrite, setOverwrite] = useState(pendingExport?.overwrite ?? false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState(pendingExport ? t("导出结果待核实。", "Export outcome is unconfirmed.") : "");
   useEffect(() => {
     dialog.current?.showModal();
   }, []);
   const submit = async () => {
-    if (pending.current || !input.current?.reportValidity()) return;
+    if (pending.current || (!pendingExport && !input.current?.reportValidity())) return;
     if (!path.trim()) { setError(t("请输入文件路径。", "Enter a file path.")); return; }
     pending.current = true;
     setBusy(true);
     setError("");
     try {
-      await onExport(format, path, overwrite);
+      if (pendingExport) await onCheck();
+      else await onExport(format, path, overwrite);
       dialog.current?.close();
     } catch (error) {
       setError(
@@ -70,7 +75,7 @@ export function ExportDialog({
         <select
           id="export-format"
           autoFocus
-          disabled={busy}
+          disabled={busy || !!pendingExport}
           value={format}
           onChange={(event) => {
             const next = event.target.value;
@@ -89,7 +94,7 @@ export function ExportDialog({
           ref={input}
           id="export-path"
           required
-          disabled={busy}
+          disabled={busy || !!pendingExport}
           value={path}
           onChange={(event) => setPath(event.target.value)}
         />
@@ -102,7 +107,7 @@ export function ExportDialog({
         <label className="checkbox-label">
           <input
             type="checkbox"
-            disabled={busy}
+            disabled={busy || !!pendingExport}
             checked={overwrite}
             onChange={(event) => setOverwrite(event.target.checked)}
           />
@@ -118,7 +123,9 @@ export function ExportDialog({
             {t("取消", "Cancel")}
           </button>
           <button id="export-button" type="button" className="primary-button" disabled={busy || !path.trim()} onClick={() => void submit()}>
-            {busy ? t("导出中…", "Exporting…") : t("导出", "Export")}
+            {pendingExport
+              ? (busy ? t("正在核实…", "Checking…") : t("核实原导出", "Check original export"))
+              : (busy ? t("导出中…", "Exporting…") : t("导出", "Export"))}
           </button>
         </div>
       </div>

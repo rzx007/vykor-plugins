@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { join, extname } from "node:path";
+import { randomUUID } from "node:crypto";
 import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { ErrorCode, McpError, SubscribeRequestSchema, UnsubscribeRequestSchema } from "@modelcontextprotocol/sdk/types.js";
@@ -7,6 +8,7 @@ import {
   DiagramError,
   PANEL_URI,
   DOCUMENT_PREFIX,
+  RECEIPT_PREFIX,
   type Diagram,
   type DocumentStore,
   type Operation,
@@ -30,7 +32,7 @@ export function createExcalidrawServer({
   workspaceRoot: string;
   assetRoot: string;
 }) {
-  const server = new McpServer({ name: "excalidraw", version: "1.0.4" });
+  const server = new McpServer({ name: "excalidraw", version: "1.0.5" });
   server.server.registerCapabilities({ resources: { subscribe: true, listChanged: true } });
   const subscriptions = new Set<string>();
   server.server.setRequestHandler(SubscribeRequestSchema, async request => {
@@ -43,6 +45,17 @@ export function createExcalidrawServer({
   const id = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
   const object = z.record(z.string(), z.unknown());
   const version = { id, expectedRevision: z.number().int().positive(), operationId: id };
+  async function publishExport(doc: Diagram, input: { operationId?: string; path: string; overwrite: boolean }, bytes: Uint8Array) {
+    const operationId = input.operationId ?? randomUUID();
+    const path = await writeWorkspaceFile(workspaceRoot, input.path, bytes, input.overwrite, async () => {
+      if (!await store.reserveExport(doc.id, operationId))
+        throw new DiagramError("operation_outcome_unknown", "Check the existing export receipt");
+    });
+    const receipt = { operationId, id: doc.id, revision: doc.revision, path, saved: true as const };
+    try { await store.recordExport(receipt); }
+    catch { throw new DiagramError("operation_outcome_unknown", "File published but the export receipt could not be confirmed"); }
+    return { ...receipt, document: diagramRef(doc) };
+  }
   const register = (
     name: string,
     description: string,
@@ -215,10 +228,10 @@ export function createExcalidrawServer({
   register(
     "save_copy",
     "Save an editor draft or imported scene as a separate diagram.",
-    { title: z.string().max(200), scene: object },
+    { title: z.string().max(200), scene: object, id: id.optional() },
     true,
     async (input) => ({
-      document: diagramRef(await store.create(input.title, validateScene(input.scene))),
+      document: diagramRef(await store.create(input.title, validateScene(input.scene), input.id)),
     }),
   );
   register(
@@ -227,6 +240,7 @@ export function createExcalidrawServer({
     {
       id,
       expectedRevision: z.number().int().positive(),
+      operationId: id.optional(),
       path: z.string(),
       overwrite: z.boolean().default(false),
     },
@@ -242,17 +256,7 @@ export function createExcalidrawServer({
         null,
         2,
       );
-      return {
-        path: await writeWorkspaceFile(
-          workspaceRoot,
-          input.path,
-          Buffer.from(json),
-          input.overwrite,
-        ),
-        revision: doc.revision,
-        // 导出也可能成为会话最后一份结果；冷启动需用文档引用恢复画板，不能依赖内存 页面内存。
-        document: diagramRef(doc),
-      };
+      return publishExport(doc, input, Buffer.from(json));
     },
   );
   register(
@@ -261,6 +265,7 @@ export function createExcalidrawServer({
     {
       id,
       expectedRevision: z.number().int().positive(),
+      operationId: id.optional(),
       path: z.string(),
       data: z.string().max(16 * 1024 * 1024),
       format: z.enum(["png", "svg"]),
@@ -281,11 +286,7 @@ export function createExcalidrawServer({
         (!input.data.includes("<svg") || /<script[\s>]|\son\w+=/i.test(input.data))
       )
         throw new DiagramError("invalid_image", "Invalid SVG");
-      return {
-        path: await writeWorkspaceFile(workspaceRoot, input.path, bytes, input.overwrite),
-        revision: doc.revision,
-        document: diagramRef(doc),
-      };
+      return publishExport(doc, input, bytes);
     },
   );
   server.registerResource("documents", "excalidraw://documents", { mimeType: "application/json" }, async () => ({ contents: [{ uri: "excalidraw://documents", mimeType: "application/json", text: JSON.stringify({ documents: await store.list() }) }] }));
@@ -340,6 +341,18 @@ export function createExcalidrawServer({
           },
         ],
       };
+    },
+  );
+  server.registerResource(
+    "receipt",
+    new ResourceTemplate(`${RECEIPT_PREFIX}{kind}/{id}/{operationId}`, { list: undefined }),
+    { mimeType: "application/json" },
+    async (uri, { kind, id, operationId }) => {
+      if (kind !== "save" && kind !== "export") throw new DiagramError("invalid_resource", "Unknown operation type");
+      validId(id);
+      validId(operationId);
+      const receipt = await store.receipt(kind, id, operationId);
+      return { contents: [{ uri: uri.href, mimeType: "application/json", text: JSON.stringify(receipt) }] };
     },
   );
   return server;
