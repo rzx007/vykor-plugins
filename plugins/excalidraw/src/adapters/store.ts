@@ -41,6 +41,9 @@ export function createDocumentStore(root: string): DocumentStore {
     list: () => request("list", {}),
     commit: (input) => request("commit", input),
     apply: (input) => request("apply", input),
+    receipt: (kind, id, operationId) => request("receipt", { kind, id, operationId }),
+    reserveExport: (id, operationId) => request("reserveExport", { id, operationId }),
+    recordExport: (receipt) => request("recordExport", receipt),
     async close() {
       if (closed) return;
       try {

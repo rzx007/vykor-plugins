@@ -24,7 +24,7 @@
       "category": "development",
       "source": {
         "repository": "https://github.com/rzx007/Vykor",
-        "commit": "31698bb39a176b26848ab963688e8ff25d61f8fe",
+        "commit": "1bd1bba872b73d9b8a5a78fbb34f2e6acc306002",
         "path": "examples/plugins/text-inspector"
       }
     },
@@ -33,7 +33,7 @@
       "category": "productivity",
       "source": {
         "repository": "https://github.com/rzx007/Vykor",
-        "commit": "4f89771d4d578ba8412d736d346a1a0f454cdaac",
+        "commit": "1bd1bba872b73d9b8a5a78fbb34f2e6acc306002",
         "path": "examples/plugins/notes-app"
       }
     },

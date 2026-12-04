@@ -3,7 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
-import { DiagramError, type Diagram, type Commit, type Operation } from "#excalidraw/contract.ts";
+import { DiagramError, type Diagram, type Commit, type Operation, type SavedOperation } from "#excalidraw/contract.ts";
 import { validId, validateScene, applyOperations } from "#excalidraw/domain/scene.ts";
 
 await mkdir(workerData.root, { recursive: true });
@@ -51,6 +51,22 @@ function diagram(r: Row): Diagram {
     updatedAt: r.updatedAt,
   };
 }
+function receipt(kind: "save" | "export", id: string, operationId: string): SavedOperation | null {
+  validId(id);
+  validId(operationId);
+  // Export receipts share the existing store. Document IDs cannot contain a colon.
+  const key = kind === "export" ? `export:${id}` : id;
+  const saved = db.prepare("SELECT json_extract(result,'$.revision') AS revision, json_extract(result,'$.path') AS path FROM operations WHERE documentId=? AND operationId=?")
+    .get(key, operationId) as { revision: number | null; path: string | null } | undefined;
+  return saved && saved.revision !== null && (kind === "save" || saved.path !== null)
+    ? { operationId, id, revision: saved.revision, saved: true, ...(saved.path === null ? {} : { path: saved.path }) }
+    : null;
+}
+function trimOperations(key: string) {
+  db.prepare(
+    "DELETE FROM operations WHERE documentId=? AND rowid NOT IN (SELECT rowid FROM operations WHERE documentId=? ORDER BY rowid DESC LIMIT 32)",
+  ).run(key, key);
+}
 function mutate(method: string, args: Commit & { operations?: Operation[] }): Diagram {
   validId(args.id);
   validId(args.operationId);
@@ -97,9 +113,7 @@ function mutate(method: string, args: Commit & { operations?: Operation[] }): Di
       JSON.stringify(result),
     );
     // 幂等记录保留最近 32 次提交，限制大画布产生的持久化增量。
-    db.prepare(
-      "DELETE FROM operations WHERE documentId=? AND rowid NOT IN (SELECT rowid FROM operations WHERE documentId=? ORDER BY rowid DESC LIMIT 32)",
-    ).run(args.id, args.id);
+    trimOperations(args.id);
     db.exec("COMMIT");
     return result;
   } catch (error) {
@@ -130,6 +144,22 @@ parentPort!.on("message", ({ id, method, args }) => {
         )
         .all();
     else if (method === "commit" || method === "apply") result = mutate(method, args);
+    else if (method === "receipt") result = receipt(args.kind, args.id, args.operationId);
+    else if (method === "reserveExport") {
+      validId(args.id);
+      validId(args.operationId);
+      // A pending row reserves the ID across connections even if the writer loses its response.
+      result = db.prepare("INSERT OR IGNORE INTO operations VALUES (?,?,?,?)")
+        .run(`export:${args.id}`, args.operationId, "", "{}").changes === 1;
+    }
+    else if (method === "recordExport") {
+      validId(args.id);
+      validId(args.operationId);
+      const key = `export:${args.id}`;
+      const recorded = db.prepare("UPDATE operations SET result=? WHERE documentId=? AND operationId=? AND result='{}'")
+        .run(JSON.stringify(args), key, args.operationId);
+      if (recorded.changes !== 1) throw new DiagramError("operation_outcome_unknown", "Export reservation is unavailable");
+    }
     else if (method === "close") db.close();
     else throw new DiagramError("unknown_method", "Unknown store request");
     parentPort!.postMessage({ id, result });

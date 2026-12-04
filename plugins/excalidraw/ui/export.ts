@@ -1,7 +1,39 @@
 import { exportToBlob, exportToSvg } from "@excalidraw/excalidraw";
 import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
-import { call } from "#ui/bridge.ts";
-import type { Diagram } from "#excalidraw/contract.ts";
+import { call, readReceipt } from "#ui/bridge.ts";
+import { needsReceipt, type Diagram, type SavedOperation } from "#excalidraw/contract.ts";
+
+interface ExportOperation {
+  id: string;
+  operationId: string;
+  expectedRevision: number;
+  path: string;
+  format: string;
+  overwrite: boolean;
+}
+export class UnconfirmedExport extends Error {
+  constructor(readonly input: ExportOperation) {
+    super("导出结果待核实，请核实原导出。");
+  }
+}
+function confirmedPath(result: SavedOperation | null, input: ExportOperation) {
+  return result?.saved === true && result.operationId === input.operationId && result.id === input.id
+    && result.revision === input.expectedRevision && typeof result.path === "string" ? result.path : undefined;
+}
+export async function checkExport(input: ExportOperation) {
+  const path = confirmedPath(await readReceipt("export", input.id, input.operationId), input);
+  if (!path) throw new Error("尚未找到原导出的回执。");
+  return path;
+}
+async function publish(tool: string, input: ExportOperation, args: Record<string, unknown>) {
+  try {
+    const path = confirmedPath(await call(tool, args), input);
+    if (path) return path;
+  } catch (error) {
+    if (!needsReceipt(error)) throw error;
+  }
+  throw new UnconfirmedExport(input);
+}
 
 export async function exportDiagram(
   api: ExcalidrawImperativeAPI,
@@ -10,8 +42,9 @@ export async function exportDiagram(
   path: string,
   overwrite: boolean,
 ): Promise<string> {
-  const args = { id: doc.id, expectedRevision: doc.revision, path, overwrite };
-  if (format === "excalidraw") return (await call("export_diagram", args)).path;
+  const args = { id: doc.id, expectedRevision: doc.revision, operationId: crypto.randomUUID(), path, overwrite };
+  const input = { ...args, format };
+  if (format === "excalidraw") return publish("export_diagram", input, args);
   // 字体加载期间画板仍可能更新；图片导出固定点击时的内容，与传给后端的文档版本一致。
   const options = {
     elements: structuredClone(api.getSceneElements()),
@@ -39,5 +72,5 @@ export async function exportDiagram(
     svg.prepend(style);
     data = svg.outerHTML;
   }
-  return (await call("save_image", { ...args, format, data })).path;
+  return publish("save_image", input, { ...args, format, data });
 }

@@ -6,9 +6,9 @@ import type { ExcalidrawImperativeAPI, AppState, BinaryFiles } from "@excalidraw
 import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import { createEditorController, type EditorState } from "#excalidraw/app/editor.ts";
 import { selectionContext } from "#excalidraw/domain/scene.ts";
-import type { Diagram, Scene } from "#excalidraw/contract.ts";
-import { call, read, outputRef } from "#ui/bridge.ts";
-import { exportDiagram } from "#ui/export.ts";
+import { needsReceipt, type Diagram, type Scene } from "#excalidraw/contract.ts";
+import { call, read, readReceipt, outputRef } from "#ui/bridge.ts";
+import { checkExport, exportDiagram, UnconfirmedExport } from "#ui/export.ts";
 import { DocumentMenu } from "#ui/DocumentMenu.tsx";
 import { ExportDialog } from "#ui/ExportDialog.tsx";
 import { ReferenceContextMenu } from "#ui/ReferenceContextMenu.tsx";
@@ -40,6 +40,7 @@ function App() {
     dirty: false,
     saving: false,
     waiting: false,
+    unknown: false,
     error: null,
   });
   const [ready, setReady] = useState(false);
@@ -58,6 +59,8 @@ function App() {
   const [operation, setOperation] = useState("");
   const [busy, setBusy] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [pendingExport, setPendingExport] = useState<UnconfirmedExport["input"]>();
+  const [pendingCreation, setPendingCreation] = useState<{ id: string; title: string; scene?: Scene }>();
   const [discardTarget, setDiscardTarget] = useState<string | null>(null);
   const importing = useRef<HTMLInputElement>(null);
   const applying = useRef(false);
@@ -234,13 +237,17 @@ function App() {
       })
       .catch((e) => setOperation(String(e)));
     let heartbeatPending = false;
+    const visible = () => {
+      const dimensions = getClient().hostContext?.containerDimensions;
+      return !document.hidden && dimensions?.width !== 0 && dimensions?.height !== 0;
+    };
     const heartbeat = window.setInterval(() => {
-      if (!active || heartbeatPending) return;
+      if (!active || !visible() || heartbeatPending) return;
       heartbeatPending = true;
       void getClient().readResource("excalidraw://status").then(async () => {
         if (!active) return;
         await editor.refresh();
-        if (active) editor.resume();
+        if (active && visible()) editor.resume();
       }).catch(() => {}).finally(() => { heartbeatPending = false; });
     }, 4000);
     getClient().notifyIntrinsicHeight(680);
@@ -275,13 +282,31 @@ function App() {
       }
     }
   };
+  const openCreatedDocument = async (id: string) => {
+    if (editor.state().document?.id !== id) await editor.open(id, true);
+    if (editor.state().document?.id !== id)
+      throw new Error(t("尚未打开原画板。", "The original diagram is not open yet."));
+    setPendingCreation(undefined);
+  };
+  const createDocument = async (title: string, scene?: Scene) => {
+    if (pendingCreation) throw new Error(t("请先核实原画板创建。", "Check the original diagram creation first."));
+    const input = { id: crypto.randomUUID(), title, scene };
+    try {
+      const result = scene
+        ? await call("save_copy", input)
+        : await call("create_diagram", { id: input.id, title, elements: [] });
+      if (result?.document?.id !== input.id) throw new Error("Unexpected diagram ID");
+    } catch (error) {
+      if (!needsReceipt(error)) throw error;
+      setPendingCreation(input);
+      throw new Error(t("画板创建结果待核实。", "Diagram creation is unconfirmed."));
+    }
+    setPendingCreation(input);
+    await openCreatedDocument(input.id);
+  };
   const newDocument = async (scene?: Scene) => {
     await editor.flush();
-    const title = t("未命名画板", "Untitled diagram");
-    const result = scene
-      ? await call("save_copy", { title, scene })
-      : await call("create_diagram", { title, elements: [] });
-    await editor.open(result.document.id, true);
+    await createDocument(t("未命名画板", "Untitled diagram"), scene);
   };
   const reference = async () => {
     // 右键先更新命中选区；等待保存前固定目标，避免旧闭包或后续选择造成引用错位。
@@ -352,7 +377,9 @@ function App() {
     tabs.addEventListener("wheel", scrollTabs, { passive: false });
     return () => tabs.removeEventListener("wheel", scrollTabs);
   }, [showDocumentTabs]);
-  const saveState = state.error
+  const saveState = state.unknown
+    ? "unknown"
+    : state.error
     ? "error"
     : state.waiting
       ? "waiting"
@@ -362,6 +389,7 @@ function App() {
           ? "saved"
           : "empty";
   const saveLabel = {
+    unknown: t("保存结果待核实", "Save outcome unconfirmed"),
     error: t("保存失败", "Save failed"),
     waiting: t("等待保存，草稿已保留", "Waiting to save; draft retained"),
     saving: t("保存中…", "Saving…"),
@@ -552,20 +580,24 @@ function App() {
           }}
         />
       </div>
-      {(state.error || operation) && (
+      {(state.error || pendingCreation || operation) && (
         <div className="notice text-ui-sm" role="status" id="operation-status">
-          <span>{state.error || operation}</span>
+          <span>{state.unknown
+            ? operation || t("保存结果待核实，草稿已保留。", "Save outcome unconfirmed; draft retained.")
+            : state.error || operation || t("画板创建结果待核实。", "Diagram creation is unconfirmed.")}</span>
+          {pendingCreation && <button disabled={busy} onClick={() => void run(() =>
+            openCreatedDocument(pendingCreation.id))}>{t("核实原画板创建", "Check original diagram creation")}</button>}
           {state.error ? (
             <div className="notice-actions">
+              {state.unknown && <button disabled={busy} onClick={() => void run(async () => {
+                const confirmed = await editor.checkSave((id, operationId) => readReceipt("save", id, operationId));
+                setOperation(confirmed ? t("已确认原保存。", "Original save confirmed.") : t("尚未找到原保存回执。", "Original save receipt is unavailable."));
+              })}>{t("核实原保存", "Check original save")}</button>}
               <button
                 disabled={busy}
                 onClick={() =>
                   void run(async () => {
-                    const result = await call("save_copy", {
-                      title: `${state.document?.title} ${t("副本", "copy")}`,
-                      scene: editor.scene(),
-                    });
-                    await editor.open(result.document.id, true);
+                    await createDocument(`${state.document?.title} ${t("副本", "copy")}`, editor.scene());
                   })
                 }
               >
@@ -615,7 +647,15 @@ function App() {
         <ExportDialog
           title={state.document.title}
           t={t}
+          pendingExport={pendingExport}
           onClose={() => setExportOpen(false)}
+          onCheck={async () => {
+            if (!pendingExport) throw new Error(t("没有待核实的导出。", "There is no unconfirmed export."));
+            const output = await checkExport(pendingExport);
+            setPendingExport(undefined);
+            setOperation(`${t("已导出", "Exported")}: ${output}`);
+            return output;
+          }}
           onExport={async (format, path, overwrite) => {
             const documentId = state.document!.id;
             await editor.flush();
@@ -624,9 +664,17 @@ function App() {
               throw new Error(
                 t("画板已切换，请重新导出。", "Diagram changed. Please export again."),
               );
-            const output = await exportDiagram(api.current!, current, format, path, overwrite);
-            setOperation(`${t("已导出", "Exported")}: ${output}`);
-            return output;
+            try {
+              const output = await exportDiagram(api.current!, current, format, path, overwrite);
+              setOperation(`${t("已导出", "Exported")}: ${output}`);
+              return output;
+            } catch (error) {
+              if (error instanceof UnconfirmedExport) {
+                setPendingExport(error.input);
+                setOperation(t("导出结果待核实。", "Export outcome is unconfirmed."));
+              }
+              throw error;
+            }
           }}
         />
       )}

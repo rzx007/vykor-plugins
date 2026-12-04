@@ -2,8 +2,10 @@ import { getClient, type ToolResult } from "./client.ts";
 import {
   DiagramError,
   DOCUMENT_PREFIX,
+  RECEIPT_PREFIX,
   type Diagram,
   type DiagramRef,
+  type SavedOperation,
 } from "#excalidraw/contract.ts";
 
 declare global {
@@ -29,6 +31,12 @@ export async function read(id: string): Promise<Diagram> {
   if (!result.contents[0] || !("text" in result.contents[0]) || !result.contents[0].text)
     throw new Error("Document resource is empty");
   return JSON.parse(result.contents[0].text);
+}
+export async function readReceipt(kind: "save" | "export", id: string, operationId: string): Promise<SavedOperation | null> {
+  const uri = `${RECEIPT_PREFIX}${kind}/${id}/${operationId}`;
+  const result = await getClient().readResource(uri);
+  const content = result.contents.find(item => item.uri === uri && "text" in item);
+  return content && "text" in content ? JSON.parse(content.text) : null;
 }
 export function outputRef(allowLegacy = true): Pick<DiagramRef, "id" | "revision"> | null {
   const output = getClient().toolOutput as

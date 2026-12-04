@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "slots": {
+    "tools.panel": [
+      {
+        "id": "excalidraw",
+        "title": "Excalidraw 画板",
+        "mcpApp": {
+          "server": "excalidraw",
+          "resourceUri": "ui://excalidraw/panel.html",
+          "toolPolicies": [
+            {
+              "tool": "commit_scene",
+              "authorization": "plugin-data-write",
+              "maxArgumentsBytes": 8388608
+            },
+            {
+              "tool": "save_copy",
+              "maxArgumentsBytes": 8388608
+            },
+            {
+              "tool": "save_image",
+              "maxArgumentsBytes": 25165824
+            }
+          ]
+        }
+      }
+    ]
+  }
+}
