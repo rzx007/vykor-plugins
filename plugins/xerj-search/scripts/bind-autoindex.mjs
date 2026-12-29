@@ -11,7 +11,14 @@ export async function bindAutoindexReceipt(configPath, receiptPath) {
   if (!config.enabled) throw new Error('Enable configuration before explicitly binding a receipt');
   const bytes = await readBounded(receiptPath, 1_048_576);
   const receipt = JSON.parse(bytes);
-  const complete = receipt.doc_kind === 'run' && Number.isInteger(receipt.generation) && receipt.generation > 0
+  // rc.99 autoindex --json identifies the run by run_id instead of generation.
+  const validRun = Object.hasOwn(receipt, 'generation')
+    ? Number.isInteger(receipt.generation) && receipt.generation > 0
+    : typeof receipt.run_id === 'string' && receipt.run_id.startsWith('run-') && receipt.run_id.length > 4
+      && Date.parse(receipt.summary_generated_at) >= Date.parse(receipt.started)
+      && Number.isInteger(receipt.duplicate_files) && receipt.duplicate_files >= 0
+      && receipt.files_total === receipt.unique_content_files + receipt.duplicate_files;
+  const complete = receipt.doc_kind === 'run' && validRun
     && Number.isInteger(receipt.files_indexed) && Number.isInteger(receipt.files_junk)
     && receipt.files_indexed >= 0 && receipt.files_junk >= 0
     && receipt.files_indexed + receipt.files_junk === receipt.unique_content_files
@@ -24,7 +31,8 @@ export async function bindAutoindexReceipt(configPath, receiptPath) {
   const project = matches[0];
   const ledger = { corpus: project.corpus, prefix: project.prefix + '-', index_prefix: project.prefix + '-',
     url: config.url, indexed_at: receipt.started, autoindex_exit: receipt.files_junk ? 3 : 0,
-    project_root: root, generation: receipt.generation, binding_origin: 'completed_autoindex_receipt',
+    project_root: root, ...(receipt.generation === undefined ? { run_id: receipt.run_id } : { generation: receipt.generation }),
+    binding_origin: 'completed_autoindex_receipt',
     receipt_sha256: createHash('sha256').update(bytes).digest('hex') };
   const destination = join(config.codeHome, 'state', project.corpus + '.json');
   await mkdir(dirname(destination), { recursive: true });

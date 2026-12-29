@@ -1,6 +1,6 @@
 # Vykor 插件市场
 
-官方插件分发源，适用于 Vykor >=1.2.20。
+本仓的四个官方插件使用 v3 清单，需要支持 v3 的 Vykor（构建下限为 1.2.35）。外部插件的版本要求见各自的市场条目。
 
 市场地址：<https://rzx007.github.io/vykor-plugins/marketplace.json>。
 
@@ -13,7 +13,7 @@
 
 每次构建都创建干净的临时目录。官方插件从当前工作区复制 Git 已跟踪及未忽略的新文件，忽略的 `dist`、依赖和下载缓存不参与复制；外部插件获取固定提交，并核对实际 HEAD。一次构建内，相同仓库和提交可复用检出，不同仓库分别验证。随后在临时插件目录执行 `npm ci --ignore-scripts`、构建、已有测试和类型检查；声明了 `test:stdio` 的插件还会启动实际构建产物检查 MCP 服务，失败即停止打包。全部通过后生成确定性 ZIP，最后清理临时目录，不修改官方插件的工作区产物。
 
-`dist/marketplace.json` 才是公开索引，公开格式保持不变。官方插件的 `source` 自动写为本仓地址、构建开始时实际检出的 HEAD 和 `localPath`；外部来源保持固定提交。版本取自插件清单，组件种类取自 components，Node 要求取自 package.json engines。ZIP 排除依赖、Git 和用户运行数据，时间固定为 2000-01-01，文件权限固定为 0644，路径排序。每次构建先清理旧 `dist/`，避免残留归档混入分发。
+`dist/marketplace.json` 才是公开索引，公开格式保持不变。官方插件的 `source` 自动写为本仓地址、构建开始时实际检出的 HEAD 和 `localPath`；外部来源保持固定提交。版本取自插件清单，组件种类取自 `components` 和 `views`，Node 要求取自 package.json engines。ZIP 排除依赖、Git 和用户运行数据，时间固定为 2000-01-01，文件权限固定为 0644，路径排序。完整构建先清理旧 `dist/`，避免残留归档混入分发。
 
 `dist/build-provenance.json` 单独记录市场实际提交、索引摘要及 `preview` 状态，不添加到公开索引格式。构建开始或结束时存在未提交或未跟踪文件，产物就标为 PREVIEW；可以本地验证，但禁止发布。它记录真实 HEAD，不为未提交改动编造提交号。CI 用 `MARKET_BUILD_COMMIT` 对照实际 HEAD，提交不一致立即失败；发布还核对凭据中的索引摘要和当前 CI 提交。
 
@@ -30,6 +30,8 @@ npm run build
 npm run verify
 ```
 
+只验证本仓四个官方插件时，安装依赖后运行 `npm run build -- --official-only` 和 `npm run verify -- --official-only`。这两个命令只使用 `dist/official/`，跳过外部插件仓库。生成的 ZIP 和索引仅供本地验证，不能发布。
+
 `npm test` 只运行市场构建工具测试；完整构建另行运行各插件自己的检查。`npm run check:publish` 只检查发布条件，不进行远端操作；`npm run publish:market` 使用同一检查，且仅接受与构建提交匹配的 main 分支 GitHub Actions 环境。
 
 构建会执行上游插件代码，请先审查所选提交。压缩大小不超过 100 MiB，解压总量不超过 250 MiB，文件数量不超过 5000。禁止链接、路径逃逸、预发布版本、缺失清单/许可证/组件入口。
@@ -38,7 +40,9 @@ npm run verify
 
 ## 插件展示信息
 
-插件清单中的 `displayName`、`icon`、`description`、`introduction`、`prompts` 和 `homepage` 用于桌面市场及详情页。构建从所选源码的实际清单读取，不另维护展示信息副本。`prompts` 沿用插件详情的使用示例格式（最多 16 项，每项标题不超过 100 字符、正文不超过 16384 字符）；显示示例不授予执行权限。
+v3 清单的 `name` 是展示名称，构建时写入公开索引的 `displayName`。索引的 `name`、ZIP 文件名和下载路径沿用插件 ID 最后一段，例如 `dev.vykor.xerj-search` 对应 `xerj-search`。
+
+插件清单中的 `icon`、`description`、`introduction`、`prompts` 和 `homepage` 用于桌面市场及详情页。构建从所选源码的实际清单读取，不另维护展示信息副本。`prompts` 沿用插件详情的使用示例格式（最多 16 项，每项标题不超过 100 字符、正文不超过 16384 字符）；显示示例不授予执行权限。
 
 `icon` 使用图片 base64 data URI 或 HTTPS 地址，原 ZIP 清单和文件保持原样。包内图片应在作者构建时转成 data URI 写入清单，不把相对路径交给宿主。图片数据字符串上限为 1 MiB，整个市场目录保持 2 MiB 上限。未声明图标的插件使用宿主默认图标。展示信息不声明或授予任何工具权限。
 

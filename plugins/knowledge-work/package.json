@@ -1,6 +1,6 @@
 {
   "name": "@vykor/plugin-knowledge-work",
-  "version": "1.1.2",
+  "version": "1.1.3",
   "private": true,
   "description": "OpenHarness marketplace plugin for traceable research and writing using Node standard libraries.",
   "license": "MIT",

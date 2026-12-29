@@ -50,7 +50,7 @@ export async function callMcp(settings, name, args) {
     child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
   });
   try {
-    await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'vykor-xerj-readonly', version: '0.2.1' } });
+    await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'vykor-xerj-readonly', version: '0.2.2' } });
     child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
     return await rpc('tools/call', { name, arguments: args });
   } finally {

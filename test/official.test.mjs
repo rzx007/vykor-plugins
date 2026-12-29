@@ -10,8 +10,8 @@ import {digest} from '../scripts/lib.mjs';
 
 const scripts=fileURLToPath(new URL('../scripts/',import.meta.url));
 const git=(cwd,args)=>execFileSync('git',args,{cwd,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
-function run(script,cwd,env={}){
- return spawnSync(process.execPath,[join(scripts,script)],{cwd,encoding:'utf8',env:{...process.env,GITHUB_ACTIONS:'false',MARKET_BUILD_COMMIT:'',...env}});
+function run(script,cwd,env={},args=[]){
+ return spawnSync(process.execPath,[join(scripts,script),...args],{cwd,encoding:'utf8',env:{...process.env,GITHUB_ACTIONS:'false',MARKET_BUILD_COMMIT:'',...env}});
 }
 function succeeds(result){assert.equal(result.status,0,result.stderr+'\n'+result.stdout);}
 async function fixture(fn){
@@ -116,4 +116,22 @@ test('verify rejects incompatible source paths in a complete generated catalog e
   await writeFile(join(root,'dist','build-provenance.json'),JSON.stringify({...provenance,catalogSha256:digest(serialized)}));
   const result=run('verify.mjs',root);assert.notEqual(result.status,0,`must reject source.path ${JSON.stringify(path)} before publishing`);assert.match(result.stderr,/source.*path|path.*source|unsafe path/i);
  }
+}));
+
+test('official-only builds keep v3 titles and isolate previews even on a clean checkout', () => fixture(async ({ root, plugin }) => {
+  const manifestFile = join(plugin, '.vykor-plugin', 'plugin.json');
+  const manifest = JSON.parse(await readFile(manifestFile, 'utf8'));
+  await writeFile(manifestFile, JSON.stringify({ ...manifest, schemaVersion: 3, name: '示例工具' }));
+  git(root, ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-am', 'v3']);
+  const output = join(root, 'dist');
+  await mkdir(output);
+  const original = join(output, 'marketplace.json');
+  await writeFile(original, 'preserve this catalog');
+  for (const script of ['build.mjs', 'verify.mjs']) succeeds(run(script, root, {}, ['--official-only']));
+  assert.equal(await readFile(original, 'utf8'), 'preserve this catalog');
+  const preview = join(output, 'official');
+  const { plugins } = JSON.parse(await readFile(join(preview, 'marketplace.json'), 'utf8'));
+  assert.equal(plugins[0].name, 'plugin');
+  assert.equal(plugins[0].displayName, '示例工具');
+  assert.equal(JSON.parse(await readFile(join(preview, 'build-provenance.json'), 'utf8')).preview, true);
 }));

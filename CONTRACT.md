@@ -1,5 +1,7 @@
 # 发布契约 v1
 
+市场索引和插件清单分别版本化。官方插件包内使用 `schemaVersion: 3`，索引继续使用 v1。对于 v3 包，索引的 `name` 取插件 ID 最后一段，`displayName` 取清单 `name`，`views` 对应 `desktop` 组件类型。
+
 公开索引为 schemaVersion=1；id=vykor-official；name=Vykor 插件市场；owner.name=Vykor。插件版本仅支持普通 x.y.z，运行版本范围仅支持 >=x.y.z。
 
 ```json

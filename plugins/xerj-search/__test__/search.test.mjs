@@ -100,7 +100,11 @@ test('rejects outside paths, private paths, directory links and changed indexed 
   assert.equal(result.reason, 'no_usable_hits'); assert.doesNotMatch(JSON.stringify(result), /PRIVATE|OLD REMOVED/);
 });
 test('native timeout falls back, caller cancellation propagates and upstream errors stay private', async t => {
-  const f = await fixture(t, settings => new Promise((_, reject) => settings.signal.addEventListener('abort', () => reject(settings.signal.reason), { once: true })));
+  const f = await fixture(t, settings => new Promise((_, reject) => {
+    // Configuration I/O may outlast the caller's timer. Match callMcp's preflight check.
+    settings.signal.throwIfAborted();
+    settings.signal.addEventListener('abort', () => reject(settings.signal.reason), { once: true });
+  }));
   await f.configure({ ...f.config, timeoutMs: 50 });
   assert.equal((await f.searchRepository({ query: 'readCache' }, f.context)).reason, 'timeout');
   const controller = new AbortController(); const pending = f.searchRepository({ query: 'readCache' }, { ...f.context, signal: controller.signal });

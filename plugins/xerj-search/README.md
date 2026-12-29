@@ -1,6 +1,6 @@
 # XERJ 原生代码与资料检索
 
-`dev.vykor.xerj-search@0.2.1` 复用 XERJ 的原生 MCP 工具，限定当前项目，支持关闭，保留宿主 Grep 和 Read。配置缺失时不启用检索；插件不自动安装、启动或更新 XERJ，也不创建索引、写记忆或发送反馈。
+`dev.vykor.xerj-search@0.2.2` 复用 XERJ 的原生 MCP 工具，限定当前项目，支持关闭，保留宿主 Grep 和 Read。配置缺失时不启用检索；插件不自动安装、启动或更新 XERJ，也不创建索引、写记忆或发送反馈。
 
 | 插件工具 | 复用的原生能力 |
 | --- | --- |
@@ -54,7 +54,7 @@ code search 需要 `codeHome/state/<corpus>.json`。如果使用官方 `xerj cor
 node scripts/bind-autoindex.mjs --config /absolute/plugin-data/xerj.json --receipt /absolute/successful-autoindex.json
 ```
 
-命令检查 receipt 的项目、URL、前缀与完整计数，保留原始索引时间，将其绑定为原生 code search 可读取的 corpus ledger；不更新索引、不刷新旧时间、不覆盖已有 ledger。只导入成功结束的输出；运行失败或中断时不要使用中间日志。此管理脚本不会被注册为模型工具。
+命令兼容带 `generation` 的回执和 rc.99 带 `run_id`、`summary_generated_at` 的汇总。它检查 receipt 的项目、URL、前缀与完整计数，保留原始索引时间，将其绑定为原生 code search 可读取的 corpus ledger；不更新索引、不刷新旧时间、不覆盖已有 ledger。只导入成功结束的输出；运行失败或中断时不要使用中间日志。此管理脚本不会被注册为模型工具。
 
 服务与索引的启动、增量更新仍按 [XERJ 官方说明](https://github.com/xerj-org/xerj)进行。切换分支后更新索引；native code search 的过期拒绝保持启用。仅接受 HTTP `127.0.0.1` 地址。认证可增加 `"authFile":"D:/data/xerj/admin.key"`；凭据仅用于子进程环境，不进入模型输入或输出。
 

@@ -98,3 +98,24 @@ for(const kind of ['agents','skills','tools'])test(`rejects missing or invalid $
   await writeFile(join(dir,'empty','README.txt'),'Not a component.');
   await assert.rejects(pack(dir),/Missing|Invalid/);
 }));
+
+test('v3 packages keep the ID suffix for URLs and verify the page and MCP server', () => fixture(async dir => {
+  const file = join(dir, '.vykor-plugin/plugin.json');
+  const manifest = {schemaVersion: 3, id: 'test.drawing', name: '绘图工具', version: '1.0.0', license: 'MIT',
+    views: {drawing: {slot: 'tools.panel', mcpApp: {server: 'board', resourceUri: 'ui://board/panel.html'}}},
+    components: {mcpServers: ['./mcp.json']}};
+  await writeFile(file, JSON.stringify(manifest));
+  await writeFile(join(dir, 'mcp.json'), JSON.stringify({servers: {board: {command: 'node', args: ['main.mjs']}}}));
+  const result = await pack(dir);
+  assert.equal(result.name, 'drawing');
+  assert.equal(result.presentation.displayName, '绘图工具');
+  assert.deepEqual(result.componentTypes, ['mcp', 'desktop']);
+  const zip = await JSZip.loadAsync(result.bytes);
+  assert.ok(zip.file('drawing/.vykor-plugin/plugin.json'));
+  manifest.views.drawing.mcpApp.server = 'other';
+  await writeFile(file, JSON.stringify(manifest));
+  await assert.rejects(pack(dir), /Invalid MCP App binding/);
+  manifest.views.drawing = {slot: 'tools.panel', entry: './missing.html'};
+  await writeFile(file, JSON.stringify(manifest));
+  await assert.rejects(pack(dir), /Missing entrypoint/);
+}));
